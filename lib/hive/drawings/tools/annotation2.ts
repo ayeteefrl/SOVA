@@ -106,6 +106,61 @@ export const ANNOTATION_TOOLS_2: ToolDef[] = [
     hit: boxHit,
   },
   {
+    id: "anchored_text",
+    name: "Anchored text",
+    group: "annotation",
+    icon: '<path d="M6 7h16M14 7v12"/><circle cx="14" cy="23" r="1.5" fill="currentColor"/>',
+    points: 1,
+    screen: true,
+    editsText: true,
+    defaults: { ...TEXTY, text: "Text", fontSize: 14, fillColor: "rgba(30,34,45,0)" },
+    fields: TEXT_FIELDS,
+    draw: (c, p, d) => {
+      c.ctx.font = font(d.props);
+      const lines = (d.props.text || "Text").split("\n");
+      const lh = d.props.fontSize * 1.35;
+      const w = Math.max(...lines.map((l) => c.ctx.measureText(l).width)) + 12,
+        h = lh * lines.length + 8;
+      const { x, y } = p[0];
+      c.ctx.fillStyle = d.props.fillColor;
+      c.ctx.fillRect(x, y, w, h);
+      c.ctx.fillStyle = d.props.textColor;
+      c.ctx.textBaseline = "middle";
+      c.ctx.textAlign = "left";
+      lines.forEach((l, i) => c.ctx.fillText(l, x + 6, y + 4 + lh * i + lh / 2));
+      keepBox(d, { x, y, w, h });
+    },
+    hit: boxHit,
+  },
+  {
+    id: "anchored_note",
+    name: "Anchored note",
+    group: "annotation",
+    icon: '<path d="M7 5h14v12l-5 5H7z"/><path d="M16 22v-5h5M10 10h8"/>',
+    points: 1,
+    screen: true,
+    editsText: true,
+    defaults: { ...TEXTY, text: "Note", color: "#ff9800" },
+    fields: TEXT_FIELDS,
+    draw: (c, p, d) => {
+      const { x, y } = p[0];
+      // A small marker; the note opens while it's selected or under the mouse.
+      c.ctx.fillStyle = d.props.color;
+      roundRect(c.ctx, x - 9, y - 9, 18, 18, 4);
+      c.ctx.fill();
+      c.ctx.strokeStyle = "#fff";
+      c.ctx.lineWidth = 1.5;
+      c.ctx.setLineDash([]);
+      for (const dy of [-4, 0, 4]) line(c.ctx, { x: x - 5, y: y + dy }, { x: x + 5, y: y + dy });
+      if (d.props.text && c.active) {
+        const width = Math.max(...d.props.text.split("\n").map((l) => ((c.ctx.font = font(d.props)), c.ctx.measureText(l).width))) + 20;
+        bubble(c, d, { x: x + width / 2 + 14, y: y + 30 }, null);
+      }
+      keepBox(d, { x: x - 9, y: y - 9, w: 18, h: 18 });
+    },
+    hit: boxHit,
+  },
+  {
     id: "price_note",
     name: "Price note",
     group: "annotation",
@@ -313,7 +368,34 @@ const ICONS: [string, string, string][] = [
   ["icon_question", "Question", "❓"],
 ];
 
-export const ICON_TOOLS: ToolDef[] = ICONS.map(([id, name, glyph]) => ({
+// Any emoji from a short list, picked in the settings.
+const EMOJI = "😀 😂 😎 🤔 😱 😭 🥳 🤯 👍 👎 👏 🙏 💪 🤝 ☝️ 👇 ❤️ 💔 💯 🚀 🔥 💥 ✨ ⚡ 🎯 🏆 🥇 🎉 📈 📉 📊 💹 💰 💸 🪙 🏦 🐂 🐻 🐳 🦈 🚨 ⚠️ ⛔ ✅ ❌ ❓ ❗ 🔔 🔒 🔑 ⏰ ⏳ 📌 📍 🚩 👀 🧠 💎 🌙 ☀️".split(" ");
+
+const EMOJI_TOOL: ToolDef = {
+  id: "emoji",
+  name: "Emoji",
+  group: "icons",
+  icon: '<circle cx="14" cy="14" r="9"/><path d="M10 17c2 3 6 3 8 0"/><path d="M11 11v.5M17 11v.5"/>',
+  points: 1,
+  defaults: { fontSize: 28, glyph: "😀" },
+  fields: [
+    { key: "glyph", label: "Emoji", type: "select", options: EMOJI.map((e) => ({ value: e, label: e })) },
+    { key: "fontSize", label: "Size", type: "number", min: 10, max: 120 },
+  ],
+  draw: (c, p, d) => drawGlyph(c, p, d, "😀"),
+  hit: boxHit,
+};
+
+function drawGlyph(c: RenderCtx, p: XY[], d: Drawing, fallback: string) {
+  c.ctx.font = `${d.props.fontSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+  c.ctx.textAlign = "center";
+  c.ctx.textBaseline = "middle";
+  c.ctx.fillText(String(d.props.glyph || d.props.text || fallback), p[0].x, p[0].y);
+  const s = d.props.fontSize;
+  keepBox(d, { x: p[0].x - s / 2, y: p[0].y - s / 2, w: s, h: s });
+}
+
+export const ICON_TOOLS: ToolDef[] = [EMOJI_TOOL, ...ICONS.map(([id, name, glyph]): ToolDef => ({
   id,
   name,
   group: "icons",
@@ -321,13 +403,6 @@ export const ICON_TOOLS: ToolDef[] = ICONS.map(([id, name, glyph]) => ({
   points: 1,
   defaults: { fontSize: 28, text: glyph },
   fields: [{ key: "fontSize", label: "Size", type: "number", min: 10, max: 120 }],
-  draw: (c, p, d) => {
-    c.ctx.font = `${d.props.fontSize}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
-    c.ctx.textAlign = "center";
-    c.ctx.textBaseline = "middle";
-    c.ctx.fillText(String(d.props.text || glyph), p[0].x, p[0].y);
-    const s = d.props.fontSize;
-    keepBox(d, { x: p[0].x - s / 2, y: p[0].y - s / 2, w: s, h: s });
-  },
+  draw: (c, p, d) => drawGlyph(c, p, d, glyph),
   hit: boxHit,
-}));
+}))];

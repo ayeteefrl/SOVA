@@ -86,6 +86,8 @@ export type ToolDef = {
   hit?: (c: RenderCtx, pts: XY[], d: Drawing, x: number, y: number) => number;
   // Extra fields on the Style tab, after line colour/width/style.
   fields?: SettingField[];
+  // Stays at a spot on the screen (props.ax / props.ay, fractions of the pane) instead of at a price and time.
+  screen?: boolean;
   // Text tools open the text editor as soon as they're placed.
   editsText?: boolean;
   // Tools placed with fewer clicks than they have anchors (long/short position) build the rest here.

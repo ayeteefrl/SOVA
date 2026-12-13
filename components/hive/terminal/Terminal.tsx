@@ -3,11 +3,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChartEngine } from "@/lib/hive/chart/engine";
 import type { Drawing } from "@/lib/hive/drawings/types";
 import { TOOLS } from "@/lib/hive/drawings/registry";
+import { CHART_TYPES } from "@/lib/hive/chart/engine";
 import { isPointer } from "@/lib/hive/drawings/types";
-import { defaults, BY_ID } from "@/lib/hive/engine";
+import { defaults, BY_ID, INDICATORS } from "@/lib/hive/engine";
 import { getState, newUid, redo, setState, undo, useStore } from "@/lib/hive/store";
 import ChartView from "./ChartView";
-import TopBar from "./TopBar";
+import TopBar, { tfGroups } from "./TopBar";
+import CommandPalette, { type Command } from "./CommandPalette";
+import GoToDate from "./GoToDate";
 import DrawingToolbar from "./DrawingToolbar";
 import BottomBar, { RANGE_TF } from "./BottomBar";
 import Watchlist from "./Watchlist";
@@ -21,7 +24,7 @@ import Toast, { toast } from "./Toast";
 import StrategyTester, { type StrategyReport } from "./StrategyTester";
 import { api } from "@/lib/hive/data";
 
-type Dialog = { kind: "symbol"; initial?: string } | { kind: "watchAdd"; section: number } | { kind: "indicators" } | { kind: "indSettings"; uid: string } | { kind: "drawing"; id: string } | null;
+type Dialog = { kind: "symbol"; initial?: string } | { kind: "watchAdd"; section: number } | { kind: "indicators" } | { kind: "indSettings"; uid: string } | { kind: "drawing"; id: string } | { kind: "palette" } | { kind: "goto" } | null;
 
 const HOTKEYS: Record<string, string> = Object.fromEntries(TOOLS.filter((t) => t.hotkey).map((t) => [t.hotkey!.toLowerCase(), t.id]));
 
@@ -86,11 +89,50 @@ export default function Terminal({ initialSymbol = null }: { initialSymbol?: str
     };
   }, [chooseTool]);
 
+  const toggle = (k: "log" | "percent" | "invert" | "hideAll" | "lockAll") =>
+    setState((s) => (k === "log" ? { log: !s.log, percent: false } : k === "percent" ? { percent: !s.percent, log: false } : { [k]: !s[k] }));
+
   // Keyboard: type to search a symbol, / for indicators, Esc, Delete, Alt+T/H/V/C/F/J tools.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (dialog || t.closest("input, textarea, select, [contenteditable]")) return;
+      const mod = e.ctrlKey || e.metaKey;
+      // The physical key when the browser reports it, so Alt combos work on any layout.
+      const key = e.code.startsWith("Key") ? e.code.slice(3) : e.key.toUpperCase();
+      const run = (fn: () => unknown) => {
+        e.preventDefault();
+        fn();
+      };
+      if (mod && !e.altKey && !e.shiftKey && key === "K") return run(() => setDialog({ kind: "palette" }));
+      if (mod && e.altKey && key === "S") return run(screenshot);
+      if (mod && !e.altKey && e.shiftKey && key === "S") return run(copyShot);
+      if (mod && e.altKey && key === "H") return run(() => toggle("hideAll"));
+      // Copy only takes over when a drawing is selected and no text is highlighted on the page.
+      if (mod && !e.altKey && !e.shiftKey && key === "C" && !window.getSelection()?.toString()) {
+        if (engine.current?.copySelected()) run(() => toast("Drawing copied"));
+        return;
+      }
+      if (mod && !e.altKey && !e.shiftKey && key === "V") {
+        if (engine.current?.paste()) e.preventDefault();
+        return;
+      }
+      if (e.altKey && !mod && !e.shiftKey) {
+        if (key === "G") return run(() => setDialog({ kind: "goto" }));
+        if (key === "R") return run(() => engine.current?.resetView());
+        if (key === "L") return run(() => toggle("log"));
+        if (key === "P") return run(() => toggle("percent"));
+        if (key === "I") return run(() => toggle("invert"));
+      }
+      // Arrows move the selected drawing; with none selected, left and right scroll the chart.
+      if (!mod && !e.altKey && e.key.startsWith("Arrow")) {
+        const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+        const dy = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
+        if (engine.current?.nudge(dx, dy, e.shiftKey)) return run(() => {});
+        if (dx) return run(() => engine.current?.pan(dx * 5));
+        return;
+      }
+      if (e.code === "Space" && !mod && !e.altKey) return run(() => window.dispatchEvent(new CustomEvent("terminal:step", { detail: e.shiftKey ? -1 : 1 })));
       // Ctrl+Z walks back through everything you've done; Ctrl+Y (or Ctrl+Shift+Z) goes forward again.
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z" && !e.shiftKey) {
         e.preventDefault();
@@ -155,10 +197,48 @@ export default function Terminal({ initialSymbol = null }: { initialSymbol?: str
     a.click();
   };
 
+  const copyShot = () => {
+    const canvas = engine.current?.screenshot();
+    if (!canvas) return;
+    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return toast("This browser can't copy images");
+    // The image is handed over as a promise so the browser still counts this as part of the click.
+    const png = new Promise<Blob>((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error("no image"))), "image/png"));
+    navigator.clipboard
+      .write([new ClipboardItem({ "image/png": png })])
+      .then(() => toast("Chart image copied"))
+      .catch(() => toast("Couldn't copy the image"));
+  };
+
+  const commands = (): Command[] => {
+    const st = getState();
+    const action = (label: string, run: () => void, hint?: string): Command => ({ group: "Action", label, run, hint });
+    return [
+      action("Change symbol", () => setDialog({ kind: "symbol" })),
+      action("Add indicator", () => setDialog({ kind: "indicators" }), "/"),
+      action("Go to date", () => setDialog({ kind: "goto" }), "Alt+G"),
+      action("Undo", () => void undo(), "Ctrl+Z"),
+      action("Redo", () => void redo(), "Ctrl+Y"),
+      action("Download chart image", screenshot, "Ctrl+Alt+S"),
+      action("Copy chart image", copyShot, "Ctrl+Shift+S"),
+      action("Reset chart view", () => engine.current?.resetView(), "Alt+R"),
+      action("Log scale on / off", () => toggle("log"), "Alt+L"),
+      action("Percent scale on / off", () => toggle("percent"), "Alt+P"),
+      action("Invert price scale", () => toggle("invert"), "Alt+I"),
+      action("Show / hide all drawings", () => toggle("hideAll"), "Ctrl+Alt+H"),
+      action("Lock / unlock all drawings", () => toggle("lockAll")),
+      action("Light / dark theme", () => setState({ theme: getState().theme === "dark" ? "light" : "dark" })),
+      action("Show / hide watchlist", () => setState({ rightPanel: getState().rightPanel ? null : "watchlist" })),
+      ...CHART_TYPES.map(([id, name]): Command => ({ group: "Chart type", label: name, run: () => setState({ type: id }) })),
+      ...tfGroups(st.symbol).flatMap((g) => g.tfs.map(([tf, name]): Command => ({ group: "Interval", label: name, run: () => setState({ tf }) }))),
+      ...TOOLS.map((tool): Command => ({ group: "Drawing tool", label: tool.name, hint: tool.hotkey, run: () => chooseTool(tool.id) })),
+      ...INDICATORS.map((ind): Command => ({ group: "Indicator", label: ind.name, run: () => addIndicator(ind.id) })),
+    ];
+  };
+
   return (
     <div className="flex h-screen flex-col">
       <Toast />
-      <TopBar onSymbolSearch={() => setDialog({ kind: "symbol" })} onIndicators={() => setDialog({ kind: "indicators" })} onScreenshot={screenshot} />
+      <TopBar onSymbolSearch={() => setDialog({ kind: "symbol" })} onIndicators={() => setDialog({ kind: "indicators" })} onScreenshot={screenshot} onCopyShot={copyShot} onPalette={() => setDialog({ kind: "palette" })} />
       <div className="flex min-h-0 flex-1">
         <DrawingToolbar
           tool={tool}
@@ -185,6 +265,7 @@ export default function Terminal({ initialSymbol = null }: { initialSymbol?: str
               onIndicatorSettings={(uid) => setDialog({ kind: "indSettings", uid })}
               onSymbolClick={() => setDialog({ kind: "symbol" })}
               onScreenshot={screenshot}
+              onGoToDate={() => setDialog({ kind: "goto" })}
               onIndicators={() => setDialog({ kind: "indicators" })}
               onStrategies={(list) => {
                 // A newly added strategy opens the tester again.
@@ -199,6 +280,7 @@ export default function Terminal({ initialSymbol = null }: { initialSymbol?: str
           </div>
           {testerOpen && reports.length > 0 && <StrategyTester reports={reports} onClose={() => setTesterOpen(false)} onSettings={(uid) => setDialog({ kind: "indSettings", uid })} />}
           <BottomBar
+            onGoToDate={() => setDialog({ kind: "goto" })}
             onRange={(r) => {
               const tf = RANGE_TF[r];
               if (tf === getState().tf) engine.current?.setRange(r);
@@ -285,6 +367,17 @@ export default function Terminal({ initialSymbol = null }: { initialSymbol?: str
               }),
             }));
             setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === "palette" && <CommandPalette commands={commands()} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "goto" && (
+        <GoToDate
+          tf={getState().tf}
+          onClose={() => setDialog(null)}
+          onGo={(t) => {
+            setDialog(null);
+            if (!engine.current?.goToTime(t)) toast("That's before the loaded history. Try a longer interval");
           }}
         />
       )}

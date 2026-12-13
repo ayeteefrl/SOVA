@@ -1,25 +1,33 @@
 "use client";
 import { useState } from "react";
 import { CHART_TYPES } from "@/lib/hive/chart/engine";
-import { setState, useStore } from "@/lib/hive/store";
+import { canRedo, canUndo, redo, setState, undo, useStore } from "@/lib/hive/store";
 import { Icon, Popover } from "../ui";
 import { NavLinks } from "../app/AppShell";
 
 const TF_GROUPS: { name: string; tfs: [string, string][] }[] = [
-  { name: "Minutes", tfs: [["1m", "1 minute"], ["2m", "2 minutes"], ["3m", "3 minutes"], ["5m", "5 minutes"], ["10m", "10 minutes"], ["15m", "15 minutes"], ["30m", "30 minutes"], ["45m", "45 minutes"]] },
-  { name: "Hours", tfs: [["1h", "1 hour"], ["2h", "2 hours"], ["3h", "3 hours"], ["4h", "4 hours"]] },
+  { name: "Minutes", tfs: [["1m", "1 minute"], ["2m", "2 minutes"], ["3m", "3 minutes"], ["5m", "5 minutes"], ["10m", "10 minutes"], ["15m", "15 minutes"], ["20m", "20 minutes"], ["25m", "25 minutes"], ["30m", "30 minutes"], ["45m", "45 minutes"]] },
+  { name: "Hours", tfs: [["1h", "1 hour"], ["2h", "2 hours"], ["3h", "3 hours"], ["4h", "4 hours"], ["6h", "6 hours"], ["8h", "8 hours"], ["12h", "12 hours"]] },
   { name: "Days", tfs: [["1D", "1 day"], ["1W", "1 week"], ["1M", "1 month"], ["3M", "3 months"], ["6M", "6 months"], ["12M", "12 months"]] },
 ];
+// Only Binance spot streams second bars; Indian data starts at one minute.
+const SECONDS = { name: "Seconds", tfs: [["1s", "1 second"], ["5s", "5 seconds"], ["15s", "15 seconds"]] as [string, string][] };
+const hasSeconds = (symbol: string) => symbol.startsWith("BINANCE:") && !symbol.endsWith(".P");
+export const tfGroups = (symbol: string) => (hasSeconds(symbol) ? [SECONDS, ...TF_GROUPS] : TF_GROUPS);
 export const tfLabel = (tf: string) => tf.replace(/^1([DWM])$/, "$1").replace(/^(\d+)m$/, "$1m");
 
 type Props = {
   onSymbolSearch: () => void;
   onIndicators: () => void;
   onScreenshot: () => void;
+  onCopyShot: () => void;
+  onPalette: () => void;
   onCompareSoon?: () => void;
 };
 
-export default function TopBar({ onSymbolSearch, onIndicators, onScreenshot }: Props) {
+export default function TopBar({ onSymbolSearch, onIndicators, onScreenshot, onCopyShot, onPalette }: Props) {
+  const undoable = useStore(() => canUndo());
+  const redoable = useStore(() => canRedo());
   const symbol = useStore((s) => s.symbol);
   const tf = useStore((s) => s.tf);
   const type = useStore((s) => s.type);
@@ -65,7 +73,7 @@ export default function TopBar({ onSymbolSearch, onIndicators, onScreenshot }: P
                 }}
               />
             </div>
-            {TF_GROUPS.map((g) => (
+            {tfGroups(symbol).map((g) => (
               <div key={g.name}>
                 <div className="px-3 pt-2 text-2xs uppercase tracking-wide text-hive-muted">{g.name}</div>
                 {g.tfs.map(([t, name]) => (
@@ -120,14 +128,27 @@ export default function TopBar({ onSymbolSearch, onIndicators, onScreenshot }: P
         <Icon name="indicators" />
         Indicators
       </button>
+      <div className="divider-v" />
+      <button className="icon-btn disabled:opacity-30" disabled={!undoable} onClick={() => undo()} title="Undo (Ctrl+Z)">
+        <Icon name="undo" />
+      </button>
+      <button className="icon-btn disabled:opacity-30" disabled={!redoable} onClick={() => redo()} title="Redo (Ctrl+Y)">
+        <Icon name="redo" />
+      </button>
+      <button className="icon-btn" onClick={onPalette} title="Quick search (Ctrl+K)">
+        <Icon name="command" />
+      </button>
       <div className="flex-1" />
       <NavLinks className="hidden lg:flex" />
       <div className="divider-v" />
       <button className="icon-btn" onClick={() => setState({ theme: theme === "dark" ? "light" : "dark" })} title="Light / dark theme">
         <Icon name={theme === "dark" ? "sun" : "moon"} />
       </button>
-      <button className="icon-btn" onClick={onScreenshot} title="Download chart image">
+      <button className="icon-btn" onClick={onScreenshot} title="Download chart image (Ctrl+Alt+S)">
         <Icon name="camera" />
+      </button>
+      <button className="icon-btn" onClick={onCopyShot} title="Copy chart image (Ctrl+Shift+S)">
+        <Icon name="copy" />
       </button>
       <button
         className="icon-btn"

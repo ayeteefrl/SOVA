@@ -88,6 +88,7 @@ export class DrawingLayer {
   }
 
   private project(d: Drawing) {
+    if (TOOL_BY_ID[d.tool]?.screen) return [{ x: Number(d.props.ax ?? 0.5) * this.size.w, y: Number(d.props.ay ?? 0.5) * this.size.h }];
     const pts = d.points.map((p) => this.host.toXY(p));
     return pts.every(Boolean) ? (pts as XY[]) : null;
   }

@@ -2,12 +2,14 @@
 import { useEffect, useState } from "react";
 import { stream, type FeedStatus } from "@/lib/hive/data";
 import { setState, useStore } from "@/lib/hive/store";
+import { Icon } from "../ui";
 
 const RANGES = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y", "All"];
 // Range button -> a sensible bar size, like TradingView's.
 export const RANGE_TF: Record<string, string> ={ "1D": "1m", "5D": "5m", "1M": "30m", "3M": "1h", "6M": "2h", YTD: "1D", "1Y": "1D", "5Y": "1W", All: "1M" };
 
-export default function BottomBar({ onRange }: { onRange: (r: string) => void }) {
+export default function BottomBar({ onRange, onGoToDate }: { onRange: (r: string) => void; onGoToDate: () => void }) {
+  const invert = useStore((s) => s.invert);
   const log = useStore((s) => s.log);
   const percent = useStore((s) => s.percent);
   const [now, setNow] = useState(new Date());
@@ -40,6 +42,9 @@ export default function BottomBar({ onRange }: { onRange: (r: string) => void })
           {r}
         </button>
       ))}
+      <button className="rounded px-1.5 py-0.5 hover:bg-hive-hover" onClick={onGoToDate} title="Go to date (Alt+G)">
+        <Icon name="calendar" size={15} />
+      </button>
       <div className="flex-1" />
       <span className="mr-2 flex items-center gap-1.5 text-hive-muted" title={feedText}>
         <span className={`h-2 w-2 rounded-full ${feedTone}`} />
@@ -55,6 +60,9 @@ export default function BottomBar({ onRange }: { onRange: (r: string) => void })
       </button>
       <button className={`rounded px-1.5 py-0.5 hover:bg-hive-hover ${log ? "text-hive-accent" : ""}`} onClick={() => setState({ log: !log, percent: false })} title="Log scale">
         log
+      </button>
+      <button className={`rounded px-1.5 py-0.5 hover:bg-hive-hover ${invert ? "text-hive-accent" : ""}`} onClick={() => setState({ invert: !invert })} title="Invert price scale (Alt+I)">
+        inv
       </button>
     </div>
   );

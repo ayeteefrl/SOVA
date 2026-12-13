@@ -4,6 +4,8 @@ import { api, digitsFor, fmtPct, fmtPrice, stream, ticker, type Quote } from "@/
 import { newUid, setState, useStore, type WatchList, type WatchSection } from "@/lib/hive/store";
 import { Icon, Popover } from "../ui";
 
+const FLAGS: [string, string][] = [["Red", "#f23645"], ["Orange", "#ff9800"], ["Green", "#089981"], ["Blue", "#2962ff"], ["Purple", "#9c27b0"]];
+
 // Live ticks are batched and shown at most this often, so the numbers stay readable.
 const REFRESH_MS = 2000;
 
@@ -17,6 +19,7 @@ export default function Watchlist({ onAdd }: { onAdd: (section: number) => void 
   const [confirmSec, setConfirmSec] = useState<number | null>(null);
   const [confirmDel, setConfirmDel] = useState<{ id: string; x: number; y: number } | null>(null);
   const current = useStore((s) => s.symbol);
+  const flags = useStore((s) => s.flags);
   const all = useMemo(() => [...new Set(sections.flatMap((s) => s.symbols))], [sections]);
   const [quotes, setQuotes] = useState<Record<string, Quote>>({});
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -67,6 +70,30 @@ export default function Watchlist({ onAdd }: { onAdd: (section: number) => void 
       return (typeof x === "string" ? x.localeCompare(y as string) : x - (y as number)) * m;
     });
   };
+
+  const setFlag = (sym: string, color: string | null) =>
+    setState((s) => {
+      const next = { ...s.flags };
+      if (color) next[sym] = color;
+      else delete next[sym];
+      return { flags: next };
+    });
+  // Space / Shift+Space (sent by the terminal) walk the symbols in the order they're shown.
+  const shownOrder = useRef<string[]>([]);
+  useEffect(() => {
+    shownOrder.current = sections.flatMap((sec) => (sec.name && collapsed[sec.name] ? [] : rowsOf(sec.symbols).map((r) => r.sym)));
+  });
+  useEffect(() => {
+    const step = (e: Event) => {
+      const order = shownOrder.current;
+      if (!order.length) return;
+      const dir = (e as CustomEvent<number>).detail;
+      const i = order.indexOf(current);
+      setState({ symbol: order[i < 0 ? (dir > 0 ? 0 : order.length - 1) : (i + dir + order.length) % order.length] });
+    };
+    window.addEventListener("terminal:step", step);
+    return () => window.removeEventListener("terminal:step", step);
+  }, [current]);
 
   // Drag a symbol up, down, or into another divider section (custom order only).
   const [drag, setDrag] = useState<{ si: number; sym: string } | null>(null);
@@ -429,11 +456,36 @@ export default function Watchlist({ onAdd }: { onAdd: (section: number) => void 
                       if (over) dropAt(over.si, over.at);
                     }}
                   >
+                    {flags[sym] && <span className="pointer-events-none absolute inset-y-1 left-0 w-[3px] rounded-r" style={{ background: flags[sym] }} />}
                     {marker === yi && <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] bg-hive-accent" />}
                     {marker === yi + 1 && yi === sec.symbols.length - 1 && <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[2px] bg-hive-accent" />}
                     {vis.symbol && <span className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate font-medium">{ticker(sym)}</span>
                       <span className="ml-auto hidden shrink-0 items-center gap-1 text-hive-muted group-hover:flex">
+                        {/* The colour menu is drawn elsewhere on the page, but its clicks still reach the row: stop them. */}
+                        <span className="flex" onClick={(e) => e.stopPropagation()}>
+                          <Popover
+                            button={(_, toggle) => (
+                              <button className="hover:text-hive-text" title="Flag" style={{ color: flags[sym] }} onClick={toggle}>
+                                <Icon name="flag" size={13} />
+                              </button>
+                            )}
+                          >
+                            {(close) => (
+                              <div className="w-40 text-[13px]">
+                                {FLAGS.map(([name, color]) => (
+                                  <button key={color} className="menu-item" onClick={() => (close(), setFlag(sym, color))}>
+                                    <span className="h-3 w-3 rounded-sm" style={{ background: color }} />
+                                    {name}
+                                  </button>
+                                ))}
+                                <button className="menu-item" disabled={!flags[sym]} onClick={() => (close(), setFlag(sym, null))}>
+                                  No flag
+                                </button>
+                              </div>
+                            )}
+                          </Popover>
+                        </span>
                         {yi > 0 && !sort && (
                           <button
                             className="hover:text-hive-text"

@@ -57,6 +57,28 @@ function circle3(a: XY, b: XY, c: XY) {
   return { x, y, r: Math.hypot(a.x - x, a.y - y) };
 }
 
+// A left or right arrow, its tip on the anchor.
+function sideArrow(left: boolean): ToolDef {
+  const s = left ? 1 : -1;
+  return {
+    id: left ? "arrow_mark_left" : "arrow_mark_right",
+    name: left ? "Arrow mark left" : "Arrow mark right",
+    group: "shapes",
+    icon: left ? '<path d="M6 14l9-7v4h7v6h-7v4z"/>' : '<path d="M22 14l-9-7v4H6v6h7v4z"/>',
+    points: 1,
+    defaults: { color: "#2962ff", text: "", textColor: "#2962ff", fontSize: 12 },
+    fields: [{ key: "text", label: "Text", type: "text" }],
+    draw: (c, p, d) => {
+      const { x, y } = p[0];
+      c.ctx.fillStyle = d.props.color;
+      poly(c.ctx, [{ x, y }, { x: x + s * 12, y: y - 9 }, { x: x + s * 12, y: y - 4 }, { x: x + s * 24, y: y - 4 }, { x: x + s * 24, y: y + 4 }, { x: x + s * 12, y: y + 4 }, { x: x + s * 12, y: y + 9 }], true);
+      c.ctx.fill();
+      if (d.props.text) label(c.ctx, d.props.text, x + s * 30, y, { align: left ? "left" : "right", color: d.props.textColor, font: font(d.props) });
+    },
+    hit: (_c, p, _d, x, y) => (Math.abs(y - p[0].y) < 10 && (x - p[0].x) * s >= -2 && (x - p[0].x) * s <= 26 ? 0 : Infinity),
+  };
+}
+
 function markArrow(up: boolean): ToolDef {
   return {
     id: up ? "arrow_mark_up" : "arrow_mark_down",
@@ -154,6 +176,8 @@ export const SHAPE_TOOLS_2: ToolDef[] = [
   },
   markArrow(true),
   markArrow(false),
+  sideArrow(true),
+  sideArrow(false),
   {
     id: "rotated_rectangle",
     name: "Rotated rectangle",

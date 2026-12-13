@@ -20,9 +20,10 @@ type Props = {
   onStrategies: (list: StrategyReport[]) => void;
   onScreenshot: () => void;
   onIndicators: () => void;
+  onGoToDate: () => void;
 };
 
-export default function ChartView({ onReady, onSelectDrawing, onEditDrawing, onIndicatorSettings, onSymbolClick, onStrategies, onScreenshot, onIndicators }: Props) {
+export default function ChartView({ onReady, onSelectDrawing, onEditDrawing, onIndicatorSettings, onSymbolClick, onStrategies, onScreenshot, onIndicators, onGoToDate }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; price: number | null } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -34,6 +35,7 @@ export default function ChartView({ onReady, onSelectDrawing, onEditDrawing, onI
   const type = useStore((s) => s.type);
   const log = useStore((s) => s.log);
   const percent = useStore((s) => s.percent);
+  const invert = useStore((s) => s.invert);
   const indicators = useStore((s) => s.indicators);
   const drawings = useStore((s) => s.drawings);
   const theme = useStore((s) => s.theme);
@@ -45,7 +47,7 @@ export default function ChartView({ onReady, onSelectDrawing, onEditDrawing, onI
   // Create once.
   useEffect(() => {
     const s = getState();
-    const e = new ChartEngine(host.current!, { symbol: s.symbol, tf: s.tf, type: s.type, indicators: s.indicators, log: s.log, percent: s.percent }, readTheme(), {
+    const e = new ChartEngine(host.current!, { symbol: s.symbol, tf: s.tf, type: s.type, indicators: s.indicators, log: s.log, percent: s.percent, invert: s.invert }, readTheme(), {
       onLegend: setLegend,
       onLoaded: (r) => {
         // The server may have renamed the symbol ("reliance" -> NSE:RELIANCE).
@@ -81,8 +83,9 @@ export default function ChartView({ onReady, onSelectDrawing, onEditDrawing, onI
     e.cfg.type = type;
     e.cfg.log = log;
     e.cfg.percent = percent;
+    e.cfg.invert = invert;
     e.render(false);
-  }, [type, log, percent]);
+  }, [type, log, percent, invert]);
 
   useEffect(() => {
     engine.current?.setIndicators(indicators);
@@ -136,18 +139,21 @@ export default function ChartView({ onReady, onSelectDrawing, onEditDrawing, onI
         label: "Reset to default",
         icon: "reset",
         onClick: () => {
-          setState({ log: false, percent: false, type: "candles", magnet: "off", lockAll: false, hideAll: false });
+          setState({ log: false, percent: false, invert: false, type: "candles", magnet: "off", lockAll: false, hideAll: false });
           e?.resetView();
           toast("Chart reset to default");
         },
       },
       "sep",
       { label: "Copy price", icon: "copy", hint: menu?.price != null ? e?.fmt(menu.price) : "", disabled: menu?.price == null, onClick: () => { const t = e?.fmt(menu!.price!) ?? ""; navigator.clipboard?.writeText(t.replace(/,/g, "")); toast(`Copied ${t}`); } },
+      { label: "Paste drawing", icon: "copy", hint: "Ctrl+V", onClick: () => { if (!e?.paste()) toast("Copy a drawing first"); } },
+      { label: "Go to date…", icon: "calendar", hint: "Alt+G", onClick: onGoToDate },
       { label: "Add indicator…", icon: "indicators", hint: "/", onClick: onIndicators },
       { label: "Save image", icon: "camera", onClick: onScreenshot },
       "sep",
       { label: "Logarithmic scale", checked: st.log, onClick: () => setState({ log: !st.log }) },
       { label: "Percentage scale", checked: st.percent, onClick: () => setState({ percent: !st.percent }) },
+      { label: "Invert scale", checked: st.invert, onClick: () => setState({ invert: !st.invert }) },
       { label: st.hideAll ? "Show all drawings" : "Hide all drawings", icon: st.hideAll ? "eye" : "eyeOff", onClick: () => setState({ hideAll: !st.hideAll }) },
       { label: st.lockAll ? "Unlock all drawings" : "Lock all drawings", icon: st.lockAll ? "unlock" : "lock", onClick: () => setState({ lockAll: !st.lockAll }) },
       "sep",

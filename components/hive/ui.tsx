@@ -115,6 +115,11 @@ const PATHS: Record<string, string> = {
   dots: "M5 12h.01M12 12h.01M19 12h.01",
   drag: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
+  redo: "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
+  calendar: "M5 6h14v14H5zM5 10h14M9 3v4M15 3v4",
+  command: "M9 6v12M15 6v12M6 9h12M6 15h12M9 6a3 3 0 1 0-3 3M15 6a3 3 0 1 1 3 3M9 18a3 3 0 1 1-3-3M15 18a3 3 0 1 0 3-3",
+  flag: "M6 21V4M6 5h11l-3 4 3 4H6",
   refresh: "M20 12a8 8 0 1 1-2.5-5.8L20 8M20 3v5h-5",
   alert: "M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6zM10 19a2 2 0 0 0 4 0",
 };

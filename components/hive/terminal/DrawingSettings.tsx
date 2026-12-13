@@ -48,7 +48,7 @@ export function DrawingSettings({ engine, drawing, onClose }: { engine: ChartEng
       }
     >
       <div className="flex gap-1 border-b border-hive-line px-3">
-        {(["style", "text", "coords", "visibility"] as const).map((t) => (
+        {(["style", "text", "coords", "visibility"] as const).filter((t) => !(def.screen && t === "coords")).map((t) => (
           <button key={t} className={`tab ${tab === t ? "tab-on" : ""}`} onClick={() => setTab(t)}>
             {t === "coords" ? "Coordinates" : t[0].toUpperCase() + t.slice(1)}
           </button>

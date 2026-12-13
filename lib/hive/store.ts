@@ -14,6 +14,8 @@ export type State = {
   type: string;
   log: boolean;
   percent: boolean;
+  invert: boolean;
+  flags: Record<string, string>; // watchlist colour flag per symbol
   indicators: IndicatorInstance[];
   drawings: Record<string, Drawing[]>;
   lists: WatchList[]; // each one is its own watchlist "page"
@@ -39,6 +41,8 @@ const DEFAULTS: State = {
   type: "candles",
   log: false,
   percent: false,
+  invert: false,
+  flags: {},
   indicators: [],
   drawings: {},
   lists: [
@@ -162,6 +166,8 @@ function travel(from: State[], to: State[]) {
 }
 export const undo = () => travel(past, future);
 export const redo = () => travel(future, past);
+export const canUndo = () => past.length > 0;
+export const canRedo = () => future.length > 0;
 
 export function useStore<T>(select: (s: State) => T): T {
   return useSyncExternalStore(

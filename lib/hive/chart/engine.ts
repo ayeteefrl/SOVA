@@ -40,22 +40,27 @@ import type { PlotStyle } from "../indicators/types";
 import type { BacktestResult } from "../strategies/engine";
 import { VolumeProfile, SessionVolumeProfile } from "./volume-profile.js";
 import { IndicatorOverlay } from "./indicator-overlay";
+import { hlcFill, VolumeCandleSeries } from "./price-styles";
 import { withAlpha } from "../drawings/geom";
 import { DrawingLayer } from "../drawings/layer";
-import { TOOL_BY_ID, newDrawing } from "../drawings/registry";
+import { TOOL_BY_ID, newDrawing, newId } from "../drawings/registry";
 import { CURSORS, isPointer, type Drawing, type Pt, type XY } from "../drawings/types";
 
 export const CHART_TYPES: [string, string][] = [
   ["candles", "Candles"],
   ["hollow", "Hollow candles"],
   ["bars", "Bars"],
+  ["hlcbars", "HLC bars"],
+  ["volcandles", "Volume candles"],
   ["heikin", "Heikin Ashi"],
   ["line", "Line"],
   ["linemarkers", "Line with markers"],
   ["step", "Step line"],
   ["area", "Area"],
+  ["hlcarea", "HLC area"],
   ["baseline", "Baseline"],
   ["columns", "Columns"],
+  ["highlow", "High-low"],
   ["renko", "Renko"],
   ["linebreak", "Line break"],
   ["range", "Range"],
@@ -63,7 +68,11 @@ export const CHART_TYPES: [string, string][] = [
   ["pnf", "Point & figure"],
 ];
 const PRICE_ONLY = ["renko", "linebreak", "kagi", "pnf"];
-const SIMPLE = ["candles", "hollow", "bars", "line", "linemarkers", "step", "area", "baseline", "columns"];
+const SIMPLE = ["candles", "hollow", "bars", "hlcbars", "volcandles", "line", "linemarkers", "step", "area", "hlcarea", "baseline", "columns", "highlow"];
+// Styles drawn from open/high/low/close that an indicator may repaint (Bollinger Bars and the like).
+const PAINTABLE = ["candles", "hollow", "bars", "hlcbars", "volcandles", "heikin"];
+// Styles drawn as a single value per bar.
+const VALUE_ONLY = ["line", "linemarkers", "step", "area", "hlcarea", "baseline"];
 
 export type OutputStyle = { color?: string; width?: number; visible?: boolean; style?: 0 | 1 | 2; plot?: PlotStyle };
 export type IndicatorInstance = {
@@ -83,6 +92,7 @@ export type ChartConfig = {
   indicators: IndicatorInstance[];
   log?: boolean;
   percent?: boolean;
+  invert?: boolean;
 };
 export type LegendRow = { uid: string; name: string; params: string; values: { color: string; text: string }[]; error?: string; pending?: boolean; hidden?: boolean };
 export type LegendState = {
@@ -169,6 +179,10 @@ function mapToChart(res: IndicatorResult, hb: Bar[], htf: string, cb: Bar[], ctf
   return out;
 }
 
+// A copied drawing, kept outside the engine so it can be pasted onto another symbol.
+let clipboard: Drawing | null = null;
+type Modifiers = { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
+
 export class ChartEngine {
   chart: IChartApi;
   cfg: ChartConfig;
@@ -185,6 +199,7 @@ export class ChartEngine {
   lockAll = false;
   private main!: ISeriesApi<SeriesType>;
   private volume: ISeriesApi<SeriesType> | null = null;
+  private bands: ISeriesApi<"Line">[] = []; // the high and low lines of the HLC area
   private markers!: ISeriesMarkersPluginApi<Time>;
   private mainType = "";
   private indSeries = new Map<string, ISeriesApi<SeriesType>[]>();
@@ -203,7 +218,7 @@ export class ChartEngine {
   private legendIndex: number | null = null;
   private loading = false;
   private error = "";
-  private drag: { id: string; anchor: number; start: Pt; orig: Pt[] } | null = null;
+  private drag: { id: string; anchor: number; start: Pt; orig: Pt[]; at: XY } | null = null;
   private freehand: Drawing | null = null;
   private downAt: XY | null = null;
   private lastXY: XY | null = null; // where the mouse is over the plot, or null when it's elsewhere
@@ -283,6 +298,8 @@ export class ChartEngine {
   private makeMainSeries() {
     for (const vp of this.vpPrims) this.main?.detachPrimitive(vp as never);
     this.vpPrims = [];
+    for (const s of this.bands) this.chart.removeSeries(s);
+    this.bands = [];
     if (this.main) {
       this.main.detachPrimitive(this.drawings as never);
       this.chart.removeSeries(this.main);
@@ -294,7 +311,16 @@ export class ChartEngine {
     const { up, down, accent } = this.theme;
     const t = this.cfg.type;
     const common = { priceLineVisible: true, lastValueVisible: true };
-    if (t === "bars") this.main = this.chart.addSeries(BarSeries, { ...common, upColor: up, downColor: down });
+    if (t === "bars" || t === "hlcbars") this.main = this.chart.addSeries(BarSeries, { ...common, upColor: up, downColor: down, openVisible: t === "bars" });
+    else if (t === "volcandles") this.main = this.chart.addCustomSeries(new VolumeCandleSeries(), { ...common, upColor: up, downColor: down }) as unknown as ISeriesApi<SeriesType>;
+    else if (t === "highlow")
+      // A solid bar from low to high. The price line would sit at the high, not the close, so it's off.
+      this.main = this.chart.addSeries(CandlestickSeries, { priceLineVisible: false, lastValueVisible: false, upColor: accent, downColor: accent, borderVisible: false, wickVisible: false });
+    else if (t === "hlcarea") {
+      this.main = this.chart.addSeries(LineSeries, { ...common, color: accent, lineWidth: 2 });
+      this.bands = [up, down].map((color) => this.chart.addSeries(LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }));
+      this.main.attachPrimitive(hlcFill(this.chart, () => this.shown, "rgba(8,153,129,0.16)", "rgba(242,54,69,0.16)"));
+    }
     else if (["line", "linemarkers", "step", "kagi"].includes(t))
       this.main = this.chart.addSeries(LineSeries, { ...common, color: accent, lineWidth: 2, lineType: t === "step" || t === "kagi" ? 1 : 0, pointMarkersVisible: t === "linemarkers" });
     else if (t === "area") this.main = this.chart.addSeries(AreaSeries, { ...common, lineColor: accent, topColor: "rgba(41,98,255,0.35)", bottomColor: "rgba(41,98,255,0.02)", lineWidth: 2 });
@@ -439,15 +465,20 @@ export class ChartEngine {
   private pointFor(b: Bar & { color?: string }, i = -1) {
     const time = (b.time + this.shift) as Time;
     const bc = i >= 0 ? this.barColors?.[i] : null;
-    if (bc && !["line", "linemarkers", "step", "area", "baseline", "kagi", "columns"].includes(this.mainType))
-      return { time, open: b.open, high: b.high, low: b.low, close: b.close, color: bc, wickColor: bc, borderColor: bc };
+    if (bc && PAINTABLE.includes(this.mainType))
+      return { time, open: b.open, high: b.high, low: b.low, close: b.close, color: bc, wickColor: bc, borderColor: bc, volume: b.volume };
     switch (this.mainType) {
       case "line":
       case "linemarkers":
       case "step":
       case "area":
+      case "hlcarea":
       case "baseline":
         return { time, value: b.close };
+      case "volcandles":
+        return { time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume };
+      case "highlow":
+        return { time, open: b.low, high: b.high, low: b.low, close: b.high };
       case "kagi":
         return { time, value: b.close, color: b.color };
       case "columns":
@@ -476,9 +507,11 @@ export class ChartEngine {
       this.main.applyOptions({ baseValue: { type: "price", price: this.shown[Math.max(0, this.shown.length - 150)].close } } as never);
     this.main.setData(this.shown.map((b, i) => this.pointFor(b, i)) as never);
     this.volume?.setData(this.shown.map((b) => this.volPoint(b)));
+    this.bands.forEach((s, k) => s.setData(this.shown.map((b) => ({ time: (b.time + this.shift) as Time, value: k ? b.low : b.high }))));
     this.chart.applyOptions({ timeScale: { timeVisible: isIntraday(this.cfg.tf), secondsVisible: parseTf(this.cfg.tf).seconds < 60 } });
     this.chart.priceScale("right").applyOptions({
       mode: this.cfg.percent ? PriceScaleMode.Percentage : this.cfg.log ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+      invertScale: Boolean(this.cfg.invert),
     });
     this.renderIndicators();
     this.drawings.update();
@@ -764,7 +797,7 @@ export class ChartEngine {
     // Indicators that colour the candles (Bollinger Bars...): repaint the price series with them.
     if (barColors || this.barColors) {
       this.barColors = barColors;
-      if (["candles", "hollow", "bars", "heikin"].includes(this.cfg.type)) this.main.setData(this.shown.map((b, i) => this.pointFor(b, i)) as never);
+      if (PAINTABLE.includes(this.cfg.type)) this.main.setData(this.shown.map((b, i) => this.pointFor(b, i)) as never);
     }
     this.watchVisibleRange();
     // Strategy reports for the tester panel.
@@ -934,6 +967,65 @@ export class ChartEngine {
     this.cb.onSelectDrawing(null);
   }
 
+  // ---------- copy, paste, move with the keyboard ----------
+  copySelected() {
+    const sel = this.drawings.selected;
+    if (!sel) return false;
+    const copy = { ...sel } as Drawing & { _box?: unknown };
+    delete copy._box;
+    clipboard = structuredClone(copy);
+    return true;
+  }
+
+  // Pasted under the mouse when it's over the chart, otherwise a little below and right of the original.
+  paste() {
+    if (!clipboard) return false;
+    const item = { ...structuredClone(clipboard), id: newId(), locked: false };
+    const area = this.plotArea();
+    if (TOOL_BY_ID[item.tool]?.screen) {
+      item.props.ax = this.lastXY ? this.lastXY.x / area.w : clamp01(Number(item.props.ax ?? 0.5) + 0.03);
+      item.props.ay = this.lastXY ? this.lastXY.y / area.h : clamp01(Number(item.props.ay ?? 0.5) + 0.03);
+    } else {
+      const first = item.points[0],
+        home = this.toXY(first);
+      const to = this.lastXY ?? (home ? { x: home.x + 20, y: home.y + 20 } : { x: area.w / 2, y: area.h / 2 });
+      const target = this.toPt(to),
+        from = this.logicalOf(first.time),
+        dest = target && this.logicalOf(target.time);
+      if (!target || from == null || dest == null) return false;
+      const bars = Math.round(dest - from),
+        price = target.price - first.price;
+      item.points = item.points.map((p) => ({ time: this.timeOfLogical((this.logicalOf(p.time) ?? 0) + bars) ?? p.time, price: p.price + price }));
+    }
+    this.drawings.items.push(item);
+    this.drawings.selectedId = item.id;
+    this.drawings.update();
+    this.saveDrawings();
+    this.cb.onSelectDrawing(item);
+    return true;
+  }
+
+  // Arrow keys: one bar sideways; about a pixel up or down (at least one tick), or 1% of the visible prices with `big`.
+  nudge(dx: number, dy: number, big = false) {
+    const sel = this.drawings.selected;
+    if (!sel || sel.locked || this.lockAll) return false;
+    const area = this.plotArea();
+    if (TOOL_BY_ID[sel.tool]?.screen) {
+      const px = big ? 10 : 2;
+      sel.props = { ...sel.props, ax: clamp01(Number(sel.props.ax ?? 0.5) + (dx * px) / area.w), ay: clamp01(Number(sel.props.ay ?? 0.5) - (dy * px) / area.h) };
+    } else {
+      const top = this.priceAtY(0),
+        bottom = this.priceAtY(area.h);
+      const range = top != null && bottom != null ? Math.abs(top - bottom) : 0;
+      const unit = big ? range * 0.01 : Math.max(this.meta?.tick || 0, range / 500);
+      const move = dy * unit * (this.cfg.invert ? -1 : 1); // up stays up on screen
+      sel.points = sel.points.map((p) => ({ time: dx ? this.timeOfLogical((this.logicalOf(p.time) ?? 0) + dx) ?? p.time : p.time, price: p.price + move }));
+    }
+    this.drawings.update();
+    this.saveDrawings();
+    return true;
+  }
+
   cancelPlacement() {
     if (this.drawings.temp) {
       this.drawings.temp = null;
@@ -954,8 +1046,9 @@ export class ChartEngine {
   }
 
   // Snap to the nearest open/high/low/close of the bar under the mouse.
-  private snap(xy: XY, pt: Pt): Pt {
-    if (this.magnet === "off" || !this.shown.length) return pt;
+  private snap(xy: XY, pt: Pt, force = false): Pt {
+    const mode = force ? "strong" : this.magnet;
+    if (mode === "off" || !this.shown.length) return pt;
     const l = this.chart.timeScale().coordinateToLogical(xy.x);
     if (l == null) return pt;
     const i = Math.round(l);
@@ -969,8 +1062,24 @@ export class ChartEngine {
       const dist = Math.abs(y - xy.y);
       if (dist < bestD) (bestD = dist), (best = v);
     }
-    if (this.magnet === "weak" && bestD > 30) return pt;
+    if (mode === "weak" && bestD > 30) return pt;
     return { time: this.timeOfLogical(i) ?? pt.time, price: best };
+  }
+
+  // Where a point lands while a key is held: Ctrl/Cmd snaps to the bar's prices, Shift keeps the segment
+  // from `from` flat, upright or at 45 degrees.
+  private aim(xy: XY, keys: Modifiers, from?: Pt): Pt | null {
+    const a = keys.shiftKey && from ? this.toXY(from) : null;
+    if (a) {
+      const step = Math.PI / 4,
+        dx = xy.x - a.x,
+        dy = xy.y - a.y,
+        angle = Math.round(Math.atan2(dy, dx) / step) * step,
+        len = dx * Math.cos(angle) + dy * Math.sin(angle);
+      return this.toPt({ x: a.x + len * Math.cos(angle), y: a.y + len * Math.sin(angle) });
+    }
+    const raw = this.toPt(xy);
+    return raw && this.snap(xy, raw, keys.ctrlKey || keys.metaKey);
   }
 
   private setScroll(on: boolean) {
@@ -1030,7 +1139,7 @@ export class ChartEngine {
           if (!hit.locked && !this.lockAll) {
             const start = this.toPt(xy);
             if (start) {
-              this.drag = { id: hit.id, anchor, start, orig: hit.points.map((p) => ({ ...p })) };
+              this.drag = { id: hit.id, anchor, start, orig: hit.points.map((p) => ({ ...p })), at: { x: Number(hit.props.ax ?? 0.5), y: Number(hit.props.ay ?? 0.5) } };
               this.setScroll(false);
               el.setPointerCapture(e.pointerId);
             }
@@ -1073,9 +1182,13 @@ export class ChartEngine {
         const now = this.toPt(xy);
         if (!d || !now) return;
         const def = TOOL_BY_ID[d.tool];
-        if (this.drag.anchor >= 0) {
+        if (def?.screen) {
+          const area = this.plotArea(),
+            down = this.downAt ?? xy;
+          d.props = { ...d.props, ax: clamp01(this.drag.at.x + (xy.x - down.x) / area.w), ay: clamp01(this.drag.at.y + (xy.y - down.y) / area.h) };
+        } else if (this.drag.anchor >= 0) {
           const pts = this.drag.orig.map((p) => ({ ...p }));
-          pts[this.drag.anchor] = this.snap(xy, now);
+          pts[this.drag.anchor] = this.aim(xy, e, pts[this.drag.anchor ? this.drag.anchor - 1 : 1]) ?? pts[this.drag.anchor];
           d.points = def?.constrain ? def.constrain(pts, this.drag.anchor) : pts;
         } else {
           const dt = now.time - this.drag.start.time,
@@ -1087,9 +1200,9 @@ export class ChartEngine {
       }
       const temp = this.drawings.temp;
       if (temp && inPlot(xy)) {
-        const pt = this.toPt(xy);
+        const pt = this.aim(xy, e, temp.points[temp.points.length - 2]);
         if (pt) {
-          temp.points[temp.points.length - 1] = this.snap(xy, pt);
+          temp.points[temp.points.length - 1] = pt;
           this.drawings.update();
         }
         return;
@@ -1136,9 +1249,9 @@ export class ChartEngine {
       if (isPointer(this.tool)) return;
       this.setScroll(true);
       if (!inPlot(xy)) return;
-      const raw = this.toPt(xy);
-      if (!raw) return;
-      this.placePoint(this.snap(xy, raw));
+      const temp = this.drawings.temp;
+      const pt = this.aim(xy, e, temp?.points[temp.points.length - 2]);
+      if (pt) this.placePoint(pt);
     });
 
     listen("dblclick", (e) => {
@@ -1186,6 +1299,12 @@ export class ChartEngine {
 
   private finish(item: Drawing) {
     const d = this.drawings;
+    // Anchored tools stay at a spot on the screen, kept as a fraction of the price pane.
+    const at = TOOL_BY_ID[item.tool]?.screen ? this.toXY(item.points[0]) : null;
+    if (at) {
+      const area = this.plotArea();
+      item.props = { ...item.props, ax: clamp01(at.x / area.w), ay: clamp01(at.y / area.h) };
+    }
     d.temp = null;
     d.items.push(item);
     d.selectedId = item.id;
@@ -1222,6 +1341,7 @@ export class ChartEngine {
       if (this.times[this.times.length - 1] !== t) this.times.push(t);
       this.main.update(this.pointFor(cur, this.bars.length - 1) as never);
       this.volume?.update(this.volPoint(cur));
+      this.bands.forEach((s, k) => s.update({ time: t as Time, value: k ? cur.low : cur.high }));
     }
     const now = Date.now();
     if (!simple || now - this.lastFull > 1000) {
@@ -1245,6 +1365,21 @@ export class ChartEngine {
     else from = lastT - (days[preset] || 30) * 86400;
     const i = Math.max(0, this.shown.findIndex((b) => b.time >= from));
     this.chart.timeScale().setVisibleLogicalRange({ from: i, to: n + 4 });
+  }
+
+  pan(bars: number) {
+    const r = this.chart.timeScale().getVisibleLogicalRange();
+    if (r) this.chart.timeScale().setVisibleLogicalRange({ from: r.from + bars, to: r.to + bars });
+  }
+
+  // Centre the chart on a moment. Returns false when it is older than the loaded history.
+  goToTime(utc: number) {
+    const first = this.shown[0];
+    if (!first || utc + this.step <= first.time) return false;
+    const found = this.shown.findIndex((b) => b.time >= utc);
+    const i = found < 0 ? this.shown.length - 1 : found;
+    this.chart.timeScale().setVisibleLogicalRange({ from: i - 80, to: i + 80 });
+    return true;
   }
 
   resetView() {
@@ -1272,6 +1407,8 @@ export class ChartEngine {
     this.chart.remove();
   }
 }
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 // "Auto" lower timeframe for intrabar indicators, like TradingView's: 1m up to hourly charts, 5m for
 // 2h-4h, 15m for daily, 1h for weekly, 1D for monthly.

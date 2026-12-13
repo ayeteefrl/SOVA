@@ -31,10 +31,10 @@ const ORDER = [
   "long_position", "short_position", "position_forecast", "bars_pattern", "ghost_feed", "sector",
   "anchored_vwap", "fixed_range_vp", "anchored_vp", "price_range", "date_range", "date_price_range",
   // shapes
-  "brush", "highlighter", "arrow_marker", "arrow", "arrow_mark_up", "arrow_mark_down", "rectangle", "rotated_rectangle",
+  "brush", "highlighter", "arrow_marker", "arrow", "arrow_mark_up", "arrow_mark_down", "arrow_mark_left", "arrow_mark_right", "rectangle", "rotated_rectangle",
   "path", "circle", "ellipse", "polyline", "triangle", "arc", "curve", "double_curve",
   // annotation
-  "text", "note", "price_note", "pin", "table", "callout", "comment", "price_label", "signpost", "flag_mark", "image",
+  "text", "anchored_text", "note", "anchored_note", "price_note", "pin", "table", "callout", "comment", "price_label", "signpost", "flag_mark", "image",
 ];
 
 export const TOOLS: ToolDef[] = [...ORDER.map((id) => byId[id]).filter(Boolean), ...ALL.filter((t) => !ORDER.includes(t.id))];
